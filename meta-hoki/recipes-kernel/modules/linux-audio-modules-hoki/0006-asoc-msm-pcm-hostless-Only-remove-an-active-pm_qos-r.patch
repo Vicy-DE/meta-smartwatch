@@ -1,0 +1,32 @@
+From 0c75a1306bba539ef9b0635f318ba7e7a0ebc0d6 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 02:17:49 +0100
+Subject: [PATCH] asoc: msm-pcm-hostless: Only remove an active pm_qos request
+
+msm_pcm_hostless_prepare() removes the substream's latency pm_qos
+request unconditionally. The request is gone after the first prepare,
+so preparing the stream again, and the ALSA core freeing it later, both
+warn with "called for unknown object" and a backtrace.
+
+Check pm_qos_request_active() first, as the ALSA core does.
+---
+ asoc/msm-pcm-hostless.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/asoc/msm-pcm-hostless.c b/asoc/msm-pcm-hostless.c
+index 3d64bfe..a15d963 100644
+--- a/asoc/msm-pcm-hostless.c
++++ b/asoc/msm-pcm-hostless.c
+@@ -25,7 +25,8 @@ static int msm_pcm_hostless_prepare(struct snd_pcm_substream *substream)
+ 		pr_err("%s: invalid params\n", __func__);
+ 		return -EINVAL;
+ 	}
+-	pm_qos_remove_request(&substream->latency_pm_qos_req);
++	if (pm_qos_request_active(&substream->latency_pm_qos_req))
++		pm_qos_remove_request(&substream->latency_pm_qos_req);
+ 	return 0;
+ }
+ 
+-- 
+2.53.0
+

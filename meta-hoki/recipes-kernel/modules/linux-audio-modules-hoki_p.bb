@@ -11,6 +11,7 @@ SRC_URI = "git://github.com/fossil-engineering/kernel-msm-fossil-extra-cw-audiok
            file://0003-Import-beluga-makefile.patch \
            file://0004-Ignore-compilation-warnings.patch \
            file://0005-dsp-Compile-codecs-for-out-of-tree-builds.patch \
+           file://0006-asoc-msm-pcm-hostless-Only-remove-an-active-pm_qos-r.patch \
            "
 SRCREV = "c984389253fc58bc316af06bf3504dd2c25382be"
 LINUX_VERSION ?= "4.9"
