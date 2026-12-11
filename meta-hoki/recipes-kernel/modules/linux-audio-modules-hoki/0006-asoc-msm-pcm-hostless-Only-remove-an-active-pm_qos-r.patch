@@ -9,6 +9,8 @@ so preparing the stream again, and the ALSA core freeing it later, both
 warn with "called for unknown object" and a backtrace.
 
 Check pm_qos_request_active() first, as the ALSA core does.
+
+Upstream-Status: Inappropriate [Fossil vendor kernel, not in mainline]
 ---
  asoc/msm-pcm-hostless.c | 3 ++-
  1 file changed, 2 insertions(+), 1 deletion(-)

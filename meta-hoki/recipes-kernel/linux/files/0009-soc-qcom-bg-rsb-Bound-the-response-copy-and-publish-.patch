@@ -12,6 +12,8 @@ could read the previous response.
 
 Copy at most sizeof(rx_buf) bytes, and only then mark the response
 complete.
+
+Upstream-Status: Inappropriate [Fossil vendor kernel, not in mainline]
 ---
  drivers/soc/qcom/bg_rsb.c | 6 +++++-
  1 file changed, 5 insertions(+), 1 deletion(-)

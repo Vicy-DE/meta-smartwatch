@@ -22,6 +22,8 @@ does not start the next suspend in the middle of the enable sequence.
 
 Mark the state RSB_CONFIGURED as soon as the wheel is off, so it never
 claims to be enabled while it is not.
+
+Upstream-Status: Inappropriate [Fossil vendor kernel, not in mainline]
 ---
  drivers/soc/qcom/bg_rsb.c | 22 ++++++++++++++++++++++
  1 file changed, 22 insertions(+)

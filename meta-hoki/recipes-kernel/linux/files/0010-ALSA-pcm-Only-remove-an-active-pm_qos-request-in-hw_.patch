@@ -13,6 +13,8 @@ freed hits the "called for unknown object" warning with a backtrace in
 pm_qos_remove_request().
 
 Check that the request is still active first, like the other callers.
+
+Upstream-Status: Inappropriate [Fossil vendor kernel, not in mainline]
 ---
  sound/core/pcm_native.c | 3 ++-
  1 file changed, 2 insertions(+), 1 deletion(-)

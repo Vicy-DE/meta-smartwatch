@@ -11,6 +11,8 @@ enable attribute was ignored as "already enabled".
 
 Stay in RSB_CONFIGURED and keep pending_enable, so the next enable
 request or resume tries again.
+
+Upstream-Status: Inappropriate [Fossil vendor kernel, not in mainline]
 ---
  drivers/soc/qcom/bg_rsb.c | 18 ++++++++++--------
  1 file changed, 10 insertions(+), 8 deletions(-)
