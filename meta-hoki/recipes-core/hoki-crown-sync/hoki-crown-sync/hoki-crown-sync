@@ -1,0 +1,24 @@
+#!/bin/sh
+# Turn the crown's rotation events on and off with the display, as the stock
+# power HAL does. Rotation is only used with the display on. With it off, a
+# suspend and resume no longer has to turn the wheel off and on again on the
+# BG co-processor, which also kept the system awake for a second after every
+# resume, for example on each always-on display update.
+
+RSB=/sys/devices/platform/soc/soc:qcom,bg-rsb/enable
+state=
+
+{
+    dbus-send --system --print-reply --dest=com.nokia.mce /com/nokia/mce/request \
+        com.nokia.mce.request.get_display_status 2>/dev/null
+    exec dbus-monitor --system \
+        "type='signal',interface='com.nokia.mce.signal',member='display_status_ind'"
+} | while read -r line; do
+    case "$line" in
+        *'string "off"'*) new=0 ;;
+        *'string "on"'* | *'string "dimmed"'*) new=1 ;;
+        *) continue ;;
+    esac
+    [ "$new" = "$state" ] && continue
+    { echo "$new" > "$RSB"; } 2>/dev/null && state=$new
+done

@@ -1,0 +1,12 @@
+[Unit]
+Description=Turn the crown on and off with the display
+After=mce.service android-init.service
+Wants=mce.service
+
+[Service]
+ExecStart=/usr/libexec/hoki-crown-sync
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
