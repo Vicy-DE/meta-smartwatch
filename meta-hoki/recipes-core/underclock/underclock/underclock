@@ -1,15 +1,66 @@
 #!/bin/sh
-set -e
+# Power settings for hoki, applied once boot has settled. The values follow
+# what the stock Wear OS applies on SDM429W (init.qcom.post_boot.sh and
+# init.common.rc). /etc/underclock.conf may override the variables below.
 
-# Enable low power mode
-echo 0 > /sys/module/lpm_levels/parameters/sleep_disabled
-echo 0 > /sys/module/lpm_levels/system/system-pc/idle_enabled
+# CPUs to keep online. cpu0 cannot be taken offline. Two cores finish work
+# at lower clocks than one, and idle cores power-collapse like offline ones.
+ONLINE_CPUS="0 1"
+# System power collapse from idle. The watch reset itself after a few hours
+# with it (meta-smartwatch PR #355), so it is only used in suspend.
+SYSTEM_PC_IDLE=0
+# The stock firmware never uses the top step (2016 MHz).
+MAX_FREQ=1708800
 
-# Set CPU governor to ondemand (ramps up quickly for bursty workloads)
-echo ondemand > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+[ -r /etc/underclock.conf ] && . /etc/underclock.conf
 
-# Disable three cores
-echo 0 > /sys/devices/system/cpu/cpu1/online
-echo 0 > /sys/devices/system/cpu/cpu2/online
-echo 0 > /sys/devices/system/cpu/cpu3/online
+# One failed write must not stop the remaining settings.
+w() { { echo "$1" > "$2"; } 2>/dev/null || echo "underclock: cannot write $1 to $2" >&2; }
 
+# Low power modes. The kernel command line keeps them off during boot.
+w 0 /sys/module/lpm_levels/parameters/sleep_disabled
+w "$SYSTEM_PC_IDLE" /sys/module/lpm_levels/system/system-pc/idle_enabled
+
+# CPU frequency: schedutil with the stock tunables.
+w schedutil /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+for d in /sys/devices/system/cpu/cpufreq/schedutil /sys/devices/system/cpu/cpu0/cpufreq/schedutil; do
+    [ -d "$d" ] || continue
+    w 0 "$d/up_rate_limit_us"
+    w 1000 "$d/down_rate_limit_us"
+    w 1305600 "$d/hispeed_freq"
+    w 90 "$d/hispeed_load"
+done
+w 960000 /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq
+w "$MAX_FREQ" /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq
+for c in /sys/devices/system/cpu/cpu[0-9]*; do
+    [ -e "$c/sched_load_boost" ] && w -17 "$c/sched_load_boost"
+done
+
+# DDR bandwidth: follow the measured CPU traffic instead of keeping the
+# memory bus at its top step whenever the CPU is awake.
+for d in /sys/class/devfreq/*qcom,cpubw*; do
+    [ -d "$d" ] || continue
+    w bw_hwmon "$d/governor"
+    w 68 "$d/bw_hwmon/io_percent"
+    w 20 "$d/bw_hwmon/hist_memory"
+    w 80 "$d/bw_hwmon/down_thres"
+    w 30 "$d/bw_hwmon/guard_band_mbps"
+done
+for d in /sys/class/devfreq/*cpu-ddr-latfloor*; do
+    [ -d "$d" ] || continue
+    w compute "$d/governor"
+    w 10 "$d/polling_interval"
+done
+for d in /sys/class/devfreq/*qcom,gpubw*; do
+    [ -e "$d/bw_hwmon/io_percent" ] && w 40 "$d/bw_hwmon/io_percent"
+done
+
+# CPU cores, last, so that the settings above apply to all of them.
+for c in /sys/devices/system/cpu/cpu[1-9]*; do
+    [ -e "$c/online" ] || continue
+    case " $ONLINE_CPUS " in
+        *" ${c##*cpu} "*) w 1 "$c/online" ;;
+        *) w 0 "$c/online" ;;
+    esac
+done
+exit 0
