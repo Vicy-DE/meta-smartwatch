@@ -6,6 +6,7 @@ Before=connman.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+TimeoutStartSec=120
 ExecStart=/usr/libexec/hoki-wlan-start
 
 [Install]
