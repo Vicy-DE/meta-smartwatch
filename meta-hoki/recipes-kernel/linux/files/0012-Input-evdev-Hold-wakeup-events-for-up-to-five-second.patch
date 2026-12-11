@@ -1,0 +1,77 @@
+From 56d2f3565dc85841d22bca7f406daff1afa3fd5a Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 08:28:54 +0100
+Subject: [PATCH] Input: evdev: Hold wakeup events for up to five seconds
+
+The timeout starts when the event is reported, and a key that resumes
+the system is reported before all devices have resumed and user space
+is thawed. One second may not cover that, and the system would suspend
+again before the reader runs. Allow five seconds.
+
+Also release the wakeup source when no complete packet is left after
+the queue is flushed, after a clock change, and when the client is
+revoked, instead of waiting for the timeout.
+
+Upstream-Status: Inappropriate [Fossil vendor kernel, not in mainline]
+---
+ drivers/input/evdev.c | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/input/evdev.c b/drivers/input/evdev.c
+index fa4daa357..2772f8329 100644
+--- a/drivers/input/evdev.c
++++ b/drivers/input/evdev.c
+@@ -69,8 +69,17 @@ struct evdev_client {
+  * A wakeup event (a key press that resumed the system) is only handled once
+  * the reader has run, so keep the system awake until each client has read
+  * the packet, but not longer than this if a client does not read at all.
++ * The time starts when the event is reported, which can be before devices
++ * have resumed and user space is thawed.
+  */
+-#define EVDEV_WAKEUP_TIMEOUT_MS	1000
++#define EVDEV_WAKEUP_TIMEOUT_MS	5000
++
++/* Release the wakeup source once no complete packet is left to read. */
++static void __evdev_relax_if_empty(struct evdev_client *client)
++{
++	if (client->ws && client->packet_head == client->tail)
++		__pm_relax(client->ws);
++}
+ 
+ static size_t evdev_get_mask_cnt(unsigned int type)
+ {
+@@ -160,6 +169,7 @@ static void __evdev_flush_queue(struct evdev_client *client, unsigned int type)
+ 	}
+ 
+ 	client->head = head;
++	__evdev_relax_if_empty(client);
+ }
+ 
+ static void __evdev_queue_syn_dropped(struct evdev_client *client)
+@@ -229,6 +239,7 @@ static int evdev_set_clk_type(struct evdev_client *client, unsigned int clkid)
+ 		if (client->head != client->tail) {
+ 			client->packet_head = client->head = client->tail;
+ 			__evdev_queue_syn_dropped(client);
++			__evdev_relax_if_empty(client);
+ 		}
+ 
+ 		spin_unlock_irqrestore(&client->buffer_lock, flags);
+@@ -597,8 +608,7 @@ static int evdev_fetch_next_event(struct evdev_client *client,
+ 	if (have_event) {
+ 		*event = client->buffer[client->tail++];
+ 		client->tail &= client->bufsize - 1;
+-		if (client->ws && client->packet_head == client->tail)
+-			__pm_relax(client->ws);
++		__evdev_relax_if_empty(client);
+ 	}
+ 
+ 	spin_unlock_irq(&client->buffer_lock);
+@@ -997,6 +1007,8 @@ static int evdev_revoke(struct evdev *evdev, struct evdev_client *client,
+ 			struct file *file)
+ {
+ 	client->revoked = true;
++	if (client->ws)
++		__pm_relax(client->ws);
+ 	evdev_ungrab(evdev, client);
+ 	input_flush_device(&evdev->handle, file);
+ 	wake_up_interruptible(&evdev->wait);
