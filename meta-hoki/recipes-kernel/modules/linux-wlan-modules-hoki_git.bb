@@ -8,7 +8,7 @@ COMPATIBLE_MACHINE = "hoki"
 inherit module kernel-module-split
 
 SRC_URI = "git://github.com/Vicy-DE/vendor_qcom_opensource_wlan_prima.git;protocol=https;branch=hoki-asteroid"
-SRCREV = "d5c0de7e2cf76173bbb145d6ba34ee439831ffd6"
+SRCREV = "45de199f785095156ce411460713d373cf914b68"
 PV = "3.0.11.85.9+git"
 B = "${S}"
 
