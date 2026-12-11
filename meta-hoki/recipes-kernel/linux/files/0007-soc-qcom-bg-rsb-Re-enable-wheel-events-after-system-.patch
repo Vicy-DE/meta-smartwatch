@@ -1,0 +1,78 @@
+From 86bb9d540677232f7cd042a039f4e1fac3cd4b88 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 02:17:28 +0100
+Subject: [PATCH 1/4] soc: qcom: bg-rsb: Re-enable wheel events after system
+ resume
+
+bg_rsb_suspend() turns the wheel events off and powers the RSB down,
+which takes the driver from RSB_ENABLED to INIT. bg_rsb_resume() only
+powers the RSB back up to RSB_CONFIGURED, and nothing else returns it
+to RSB_ENABLED except a write to the enable attribute. On Android the
+framework writes it again on screen-on. Without that, for example on a
+system running with CONFIG_PM_AUTOSLEEP, the crown stops working after
+the first suspend.
+
+Remember in pending_enable that the wheel was on, and queue the existing
+enable work from the .complete callback. .complete runs once all
+devices have resumed, so the BG SPI link is back when the work sends
+its command, and it also runs after an aborted suspend, which covers a
+failed power-down that left the wheel disabled in RSB_ENABLED. Hold a
+wakeup event until the work reaches bgrsb_tx_msg() so that autosleep
+does not start the next suspend in the middle of the enable sequence.
+
+Mark the state RSB_CONFIGURED as soon as the wheel is off, so it never
+claims to be enabled while it is not.
+---
+ drivers/soc/qcom/bg_rsb.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/drivers/soc/qcom/bg_rsb.c b/drivers/soc/qcom/bg_rsb.c
+index 156caa3..e680330 100644
+--- a/drivers/soc/qcom/bg_rsb.c
++++ b/drivers/soc/qcom/bg_rsb.c
+@@ -872,6 +872,25 @@ ret_success:
+ 	return 0;
+ }
+ 
++/*
++ * Runs after every device has resumed, and also after a suspend that was
++ * aborted, so the BG link is up again when the enable work talks to it.
++ */
++static void bg_rsb_complete(struct device *pldev)
++{
++	struct platform_device *pdev = to_platform_device(pldev);
++	struct bgrsb_priv *dev = platform_get_drvdata(pdev);
++
++	mutex_lock(&dev->rsb_state_mutex);
++	if (dev->pending_enable &&
++	    dev->bgrsb_current_state == BGRSB_STATE_RSB_CONFIGURED) {
++		/* Keep autosleep off until bgrsb_tx_msg() holds the system. */
++		__pm_wakeup_event(&dev->bgrsb_ws, 1000);
++		queue_work(dev->bgrsb_wq, &dev->rsb_up_work);
++	}
++	mutex_unlock(&dev->rsb_state_mutex);
++}
++
+ static int bg_rsb_suspend(struct device *pldev)
+ {
+ 	struct platform_device *pdev = to_platform_device(pldev);
+@@ -884,6 +903,8 @@ static int bg_rsb_suspend(struct device *pldev)
+ 	if (dev->bgrsb_current_state == BGRSB_STATE_RSB_ENABLED) {
+ 		if (bgrsb_set_ldo(dev, BGRSB_DISABLE_WHEEL_EVENTS) != 0)
+ 			goto ret_err;
++		dev->bgrsb_current_state = BGRSB_STATE_RSB_CONFIGURED;
++		dev->pending_enable = true;
+ 	}
+ 
+ 	if (bgrsb_set_ldo(dev, BGRSB_HW_TURN_OFF) == 0) {
+@@ -910,6 +931,7 @@ static const struct of_device_id bg_rsb_of_match[] = {
+ static const struct dev_pm_ops pm_rsb = {
+ 	.resume		= bg_rsb_resume,
+ 	.suspend	= bg_rsb_suspend,
++	.complete	= bg_rsb_complete,
+ };
+ 
+ static struct platform_driver bg_rsb_driver = {
+-- 
+2.53.0
+

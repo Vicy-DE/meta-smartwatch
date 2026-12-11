@@ -1,0 +1,49 @@
+From 302923adb981fc84312e300a910d24d005d08467 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 02:17:28 +0100
+Subject: [PATCH 2/4] soc: qcom: bg-rsb: Do not report the wheel enabled when
+ that failed
+
+bgrsb_enable_rsb() set RSB_ENABLED and cleared pending_enable even when
+bgrsb_set_ldo(BGRSB_ENABLE_WHEEL_EVENTS) failed, so the driver claimed
+an enabled wheel that sends no events, and a later write of 1 to the
+enable attribute was ignored as "already enabled".
+
+Stay in RSB_CONFIGURED and keep pending_enable, so the next enable
+request or resume tries again.
+---
+ drivers/soc/qcom/bg_rsb.c | 18 ++++++++++--------
+ 1 file changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/soc/qcom/bg_rsb.c b/drivers/soc/qcom/bg_rsb.c
+index e680330..e65777d 100644
+--- a/drivers/soc/qcom/bg_rsb.c
++++ b/drivers/soc/qcom/bg_rsb.c
+@@ -466,14 +466,16 @@ static void bgrsb_enable_rsb(struct work_struct *work)
+ 		goto unlock;
+ 	}
+ 	rc = bgrsb_set_ldo(dev, BGRSB_ENABLE_WHEEL_EVENTS);
+-	if (rc == 0) {
+-		rc = bgrsb_enable(dev, true);
+-		if (rc != 0) {
+-			pr_err("Failed to send enable command to BG %d\n", rc);
+-			bgrsb_set_ldo(dev, BGRSB_DISABLE_WHEEL_EVENTS);
+-			dev->bgrsb_current_state = BGRSB_STATE_RSB_CONFIGURED;
+-			goto unlock;
+-		}
++	if (rc != 0) {
++		pr_err("Failed to enable wheel events %d\n", rc);
++		goto unlock;
++	}
++	rc = bgrsb_enable(dev, true);
++	if (rc != 0) {
++		pr_err("Failed to send enable command to BG %d\n", rc);
++		bgrsb_set_ldo(dev, BGRSB_DISABLE_WHEEL_EVENTS);
++		dev->bgrsb_current_state = BGRSB_STATE_RSB_CONFIGURED;
++		goto unlock;
+ 	}
+ 	dev->bgrsb_current_state = BGRSB_STATE_RSB_ENABLED;
+ 	dev->pending_enable = false;
+-- 
+2.53.0
+

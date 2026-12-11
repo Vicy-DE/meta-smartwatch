@@ -1,0 +1,40 @@
+From 95fa1f13cbcf822d39e12efcb4c8204812fa365b Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 02:17:28 +0100
+Subject: [PATCH 3/4] soc: qcom: bg-rsb: Bound the response copy and publish it
+ before waking
+
+bgrsb_rx_msg() copied whatever length the glink channel delivered into
+the 4 byte rx_buf, although the channel's intents are larger, so a long
+reply from the BG overwrote the rest of struct bgrsb_priv. It also set
+bg_resp_cmplt and woke the waiter before copying, so bgrsb_tx_msg()
+could read the previous response.
+
+Copy at most sizeof(rx_buf) bytes, and only then mark the response
+complete.
+---
+ drivers/soc/qcom/bg_rsb.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/soc/qcom/bg_rsb.c b/drivers/soc/qcom/bg_rsb.c
+index e65777d..c0f0a4b 100644
+--- a/drivers/soc/qcom/bg_rsb.c
++++ b/drivers/soc/qcom/bg_rsb.c
+@@ -342,9 +342,13 @@ void bgrsb_rx_msg(void *data, int len)
+ 	struct bgrsb_priv *dev =
+ 		container_of(bgrsb_drv, struct bgrsb_priv, lhndl);
+ 
++	if (len < 0)
++		len = 0;
++	if (len > (int)sizeof(dev->rx_buf))
++		len = sizeof(dev->rx_buf);
++	memcpy(dev->rx_buf, data, len);
+ 	dev->bg_resp_cmplt = true;
+ 	wake_up(&dev->link_state_wait);
+-	memcpy(dev->rx_buf, data, len);
+ }
+ EXPORT_SYMBOL(bgrsb_rx_msg);
+ 
+-- 
+2.53.0
+

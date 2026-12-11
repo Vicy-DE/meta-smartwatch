@@ -20,6 +20,9 @@ SRC_URI = "git://github.com/fossil-engineering/kernel-msm-fossil-cw;branch=fossi
            file://0004-usb-hcd-Handle-when-host-mode-isn-t-available.patch \
            file://0005-initramfs-Don-t-skip-initramfs.patch \
            file://0006-ARM-8933-1-replace-Sun-Solaris-style-flag-on-section.patch \
+           file://0007-soc-qcom-bg-rsb-Re-enable-wheel-events-after-system-.patch \
+           file://0008-soc-qcom-bg-rsb-Do-not-report-the-wheel-enabled-when.patch \
+           file://0009-soc-qcom-bg-rsb-Bound-the-response-copy-and-publish-.patch \
            "
 
 SRCREV = "c0b4c201f2d5a641defe19958a9b4c16f40d866b"
