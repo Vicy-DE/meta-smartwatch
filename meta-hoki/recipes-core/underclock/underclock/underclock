@@ -12,7 +12,10 @@ SYSTEM_PC_IDLE=0
 # The stock firmware never uses the top step (2016 MHz).
 MAX_FREQ=1708800
 
-[ -r /etc/underclock.conf ] && . /etc/underclock.conf
+# A syntax error in the file would end the script, so try it in a subshell.
+if [ -r /etc/underclock.conf ] && ( . /etc/underclock.conf ) 2>/dev/null; then
+    . /etc/underclock.conf
+fi
 
 # One failed write must not stop the remaining settings.
 w() { { echo "$1" > "$2"; } 2>/dev/null || echo "underclock: cannot write $1 to $2" >&2; }
@@ -50,9 +53,6 @@ for d in /sys/class/devfreq/*cpu-ddr-latfloor*; do
     [ -d "$d" ] || continue
     w compute "$d/governor"
     w 10 "$d/polling_interval"
-done
-for d in /sys/class/devfreq/*qcom,gpubw*; do
-    [ -e "$d/bw_hwmon/io_percent" ] && w 40 "$d/bw_hwmon/io_percent"
 done
 
 # CPU cores, last, so that the settings above apply to all of them.
