@@ -1,0 +1,128 @@
+From 32fb2f4fb0f506b4552108ffd112fb20ff198af0 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 08:14:13 +0100
+Subject: [PATCH] Input: evdev: Keep the system awake until queued events are
+ read
+
+A key press that resumes the system from suspend is queued by evdev,
+but nothing holds the system awake until a reader has picked it up.
+With autosleep the system can suspend again before the input daemon
+runs, and the key press that woke the system is handled only at the
+next wakeup, or seems lost.
+
+Give each client a wakeup source that is activated when a packet is
+complete and released once the client has read everything queued. A
+timeout of one second limits the effect of a client that never reads.
+The sources are not added to sysfs, so opening an input device does
+not create a wakeup device and uevent; they are listed in debugfs.
+
+Upstream-Status: Inappropriate [Fossil vendor kernel, not in mainline]
+---
+ drivers/input/evdev.c | 33 +++++++++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/drivers/input/evdev.c b/drivers/input/evdev.c
+index 2463d02e3..fa4daa357 100644
+--- a/drivers/input/evdev.c
++++ b/drivers/input/evdev.c
+@@ -26,6 +26,7 @@
+ #include <linux/major.h>
+ #include <linux/device.h>
+ #include <linux/cdev.h>
++#include <linux/pm_wakeup.h>
+ #include "input-compat.h"
+ 
+ enum evdev_clock_type {
+@@ -58,11 +59,19 @@ struct evdev_client {
+ 	struct list_head node;
+ 	unsigned int clk_type;
+ 	bool revoked;
++	struct wakeup_source *ws;	/* held while a packet waits to be read */
+ 	unsigned long *evmasks[EV_CNT];
+ 	unsigned int bufsize;
+ 	struct input_event buffer[];
+ };
+ 
++/*
++ * A wakeup event (a key press that resumed the system) is only handled once
++ * the reader has run, so keep the system awake until each client has read
++ * the packet, but not longer than this if a client does not read at all.
++ */
++#define EVDEV_WAKEUP_TIMEOUT_MS	1000
++
+ static size_t evdev_get_mask_cnt(unsigned int type)
+ {
+ 	static const size_t counts[EV_CNT] = {
+@@ -251,6 +260,9 @@ static void __pass_event(struct evdev_client *client,
+ 
+ 	if (event->type == EV_SYN && event->code == SYN_REPORT) {
+ 		client->packet_head = client->head;
++		if (client->ws)
++			pm_wakeup_ws_event(client->ws, EVDEV_WAKEUP_TIMEOUT_MS,
++					   false);
+ 		kill_fasync(&client->fasync, SIGIO, POLL_IN);
+ 	}
+ }
+@@ -448,6 +460,15 @@ static void evdev_hangup(struct evdev *evdev)
+ 	wake_up_interruptible(&evdev->wait);
+ }
+ 
++static void evdev_destroy_wakeup_source(struct evdev_client *client)
++{
++	if (client->ws) {
++		wakeup_source_remove(client->ws);
++		wakeup_source_destroy(client->ws);
++		client->ws = NULL;
++	}
++}
++
+ static int evdev_release(struct inode *inode, struct file *file)
+ {
+ 	struct evdev_client *client = file->private_data;
+@@ -467,6 +488,7 @@ static int evdev_release(struct inode *inode, struct file *file)
+ 	for (i = 0; i < EV_CNT; ++i)
+ 		kfree(client->evmasks[i]);
+ 
++	evdev_destroy_wakeup_source(client);
+ 	kvfree(client);
+ 
+ 	evdev_close_device(evdev);
+@@ -490,6 +512,7 @@ static int evdev_open(struct inode *inode, struct file *file)
+ 	unsigned int size = sizeof(struct evdev_client) +
+ 					bufsize * sizeof(struct input_event);
+ 	struct evdev_client *client;
++	char name[32];
+ 	int error;
+ 
+ 	client = kzalloc(size, GFP_KERNEL | __GFP_NOWARN);
+@@ -498,6 +521,13 @@ static int evdev_open(struct inode *inode, struct file *file)
+ 	if (!client)
+ 		return -ENOMEM;
+ 
++	/* Without a wakeup source the client still works, only unprotected. */
++	snprintf(name, sizeof(name), "%s-%d", dev_name(&evdev->dev),
++		 task_tgid_vnr(current));
++	client->ws = wakeup_source_create(name);
++	if (client->ws)
++		wakeup_source_add(client->ws);
++
+ 	client->bufsize = bufsize;
+ 	spin_lock_init(&client->buffer_lock);
+ 	client->evdev = evdev;
+@@ -514,6 +544,7 @@ static int evdev_open(struct inode *inode, struct file *file)
+ 
+  err_free_client:
+ 	evdev_detach_client(evdev, client);
++	evdev_destroy_wakeup_source(client);
+ 	kvfree(client);
+ 	return error;
+ }
+@@ -566,6 +597,8 @@ static int evdev_fetch_next_event(struct evdev_client *client,
+ 	if (have_event) {
+ 		*event = client->buffer[client->tail++];
+ 		client->tail &= client->bufsize - 1;
++		if (client->ws && client->packet_head == client->tail)
++			__pm_relax(client->ws);
+ 	}
+ 
+ 	spin_unlock_irq(&client->buffer_lock);

@@ -24,6 +24,7 @@ SRC_URI = "git://github.com/fossil-engineering/kernel-msm-fossil-cw;branch=fossi
            file://0008-soc-qcom-bg-rsb-Do-not-report-the-wheel-enabled-when.patch \
            file://0009-soc-qcom-bg-rsb-Bound-the-response-copy-and-publish-.patch \
            file://0010-ALSA-pcm-Only-remove-an-active-pm_qos-request-in-hw_.patch \
+           file://0011-Input-evdev-Keep-the-system-awake-until-queued-event.patch \
            "
 
 SRCREV = "c0b4c201f2d5a641defe19958a9b4c16f40d866b"
