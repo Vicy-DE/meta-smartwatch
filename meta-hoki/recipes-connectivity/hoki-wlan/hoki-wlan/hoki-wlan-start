@@ -1,0 +1,36 @@
+#!/bin/sh
+# Start the WCNSS WLAN on hoki and load the prima driver (wlan.ko).
+
+FW=/lib/firmware/wlan/prima
+WCNSS=$(ls -d /sys/devices/platform/soc/*.qcom,wcnss-wlan 2>/dev/null | head -n 1)
+
+# The kernel requests these as soon as WCNSS is opened, and a missing
+# file stalls in the firmware loader fallback. Wait until they resolve.
+i=0
+while [ $i -lt 30 ]; do
+    [ -e $FW/WCNSS_qcom_cfg.ini ] && [ -e $FW/WCNSS_qcom_wlan_nv.bin ] && break
+    sleep 1
+    i=$((i + 1))
+done
+
+# Factory MAC address from the bootloader. The driver reads it once when
+# it starts, and wcnss_mac_addr only accepts "xx:xx:xx:xx:xx:xx\n".
+mac=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot\.wifimacaddr=//p' | tail -n 1)
+echo "$mac" | grep -qiE '^[0-9a-f]{12}$' && mac=$(echo "$mac" | sed 's/../&:/g; s/:$//')
+if [ -n "$WCNSS" ] && echo "$mac" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; then
+    printf '%s\n' "$mac" > "$WCNSS/wcnss_mac_addr"
+fi
+
+# Opening the node boots the WCNSS firmware.
+{ : < /dev/wcnss_wlan; } 2>/dev/null
+
+modprobe wlan && exit 0
+
+# The driver gives up after 10 s when WCNSS is not ready yet. Wait until
+# the firmware reports its version, then try once more.
+i=0
+while [ $i -lt 30 ] && grep -q INVALID "$WCNSS/wcnss_version" 2>/dev/null; do
+    sleep 1
+    i=$((i + 1))
+done
+exec modprobe wlan
