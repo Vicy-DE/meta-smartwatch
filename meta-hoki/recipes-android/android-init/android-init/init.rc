@@ -56,9 +56,10 @@ on init
 service vendor.rmt_storage /vendor/bin/rmt_storage
     class core
 
+# Not oneshot: the HAL exits when the Bluetooth SoC restarts (SSR), and
+# bluebinder waits for it to come back.
 service vendor.bluetooth-1-0 /vendor/bin/hw/android.hardware.bluetooth@1.0-service-qti
     class hal
-    oneshot
 
 service vendor.per_mgr /vendor/bin/pm-service
     class core
