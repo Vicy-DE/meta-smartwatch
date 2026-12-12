@@ -14,6 +14,6 @@ B = "${S}"
 
 DEPENDS = "virtual/kernel"
 
-EXTRA_OEMAKE = " KERNEL_SRC="${STAGING_KERNEL_DIR}" M="${S}""
+EXTRA_OEMAKE = " KERNEL_SRC="${STAGING_KERNEL_DIR}" M="${S}" CONFIG_WLAN_FEATURE_HOLD_RX_WAKELOCK=y"
 
 RPROVIDES:${PN} += "kernel-module-wlan"
