@@ -27,4 +27,4 @@ do_install() {
 }
 
 FILES:${PN} += "${nonarch_base_libdir}/firmware/wlan/prima"
-RDEPENDS:${PN} = "kernel-module-wlan kmod"
+RDEPENDS:${PN} = "kernel-module-wlan kmod iw"
