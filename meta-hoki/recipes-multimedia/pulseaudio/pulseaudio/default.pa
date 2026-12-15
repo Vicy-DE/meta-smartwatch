@@ -33,6 +33,12 @@ load-module module-match table=/etc/pulse/x-maemo-match.table key=application.na
 load-module module-droid-card source_channel_map=mono rate=48000
 .endif
 
+### Notification sounds (event role) always play on the watch speaker
+.nofail
+update-sink-proplist sink.primary_output device.intended_roles="event"
+.fail
+load-module module-intended-roles
+
 ### Automatically load driver modules for Bluetooth hardware
 .ifexists module-bluetooth-policy.so
 load-module module-bluetooth-policy
