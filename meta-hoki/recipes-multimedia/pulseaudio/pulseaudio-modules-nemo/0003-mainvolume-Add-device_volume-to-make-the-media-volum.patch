@@ -1,0 +1,228 @@
+From 7cc63ee3e253d3c81d546019050055ff3a0a1eb3 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Tue, 15 Dec 2026 23:10:22 +0100
+Subject: [PATCH] mainvolume: Add device_volume to make the media volume per
+ output
+
+With device_volume=true the media steps set the volume of the default
+sink instead of the media stream, which stays at full volume. Each
+output then keeps its own level, Bluetooth headphones with absolute
+volume get the level directly, and their own volume changes and a new
+default sink move the current step.
+
+Upstream-Status: Pending
+---
+ src/mainvolume/mainvolume.h              |   4 +
+ src/mainvolume/module-meego-mainvolume.c | 104 +++++++++++++++++++++--
+ 2 files changed, 103 insertions(+), 5 deletions(-)
+
+diff --git a/src/mainvolume/mainvolume.h b/src/mainvolume/mainvolume.h
+index ff22722..8a8c234 100644
+--- a/src/mainvolume/mainvolume.h
++++ b/src/mainvolume/mainvolume.h
+@@ -105,6 +105,10 @@ struct mv_userdata {
+ 
+     pa_hook_slot *sink_proplist_changed_slot;
+ 
++    bool device_volume;
++    pa_hook_slot *default_sink_changed_slot;
++    pa_hook_slot *sink_volume_changed_slot;
++
+     pa_time_event *signal_time_event;
+     pa_usec_t last_signal_timestamp;
+     pa_usec_t last_step_set_timestamp;
+diff --git a/src/mainvolume/module-meego-mainvolume.c b/src/mainvolume/module-meego-mainvolume.c
+index 1d44f9b..3e3bbed 100644
+--- a/src/mainvolume/module-meego-mainvolume.c
++++ b/src/mainvolume/module-meego-mainvolume.c
+@@ -30,6 +30,7 @@
+ #include <pulsecore/modargs.h>
+ #include <pulsecore/core-util.h>
+ #include <pulsecore/protocol-dbus.h>
++#include <pulsecore/sink.h>
+ #include <pulsecore/dbus-util.h>
+ #include <pulsecore/hook-list.h>
+ #include <pulsecore/idxset.h>
+@@ -54,7 +55,8 @@ PA_MODULE_USAGE("tuning_mode=<true/false> defaults to false "
+                 "virtual_stream=<true/false> create virtual stream for voice call volume control (default false) "
+                 "listening_time_notifier_conf=<file location for listening time notifier configuration> "
+                 "mute_routing=<true/false> apply muting to media streams when volumes are out of sync (default true) "
+-                "unmute_delay=<time in ms> time to keep media streams muted after volumes are in sync (default 50)");
++                "unmute_delay=<time in ms> time to keep media streams muted after volumes are in sync (default 50) "
++                "device_volume=<true/false> media volume is the volume of the default sink (default false)");
+ PA_MODULE_VERSION(PACKAGE_VERSION);
+ 
+ static const char* const valid_modargs[] = {
+@@ -63,6 +65,7 @@ static const char* const valid_modargs[] = {
+     "listening_time_notifier_conf",
+     "mute_routing",
+     "unmute_delay",
++    "device_volume",
+     NULL,
+ };
+ 
+@@ -75,6 +78,7 @@ static void dbus_signal_call_status(struct mv_userdata *u);
+ static void dbus_signal_media_state(struct mv_userdata *u);
+ 
+ static void check_notifier(struct mv_userdata *u);
++static void device_volume_follow(struct mv_userdata *u, pa_sink *s);
+ 
+ #define DEFAULT_LISTENING_NOTIFIER_CONF_FILE PA_DEFAULT_CONFIG_DIR PA_PATH_SEP "mainvolume-listening-time-notifier.conf"
+ 
+@@ -591,6 +595,9 @@ static pa_hook_result_t parameters_changed_cb(void *hook_data, void *call_data,
+      * containing the safe step if one is defined */
+     check_and_signal_high_volume(u);
+ 
++    if (u->device_volume)
++        device_volume_follow(u, u->core->default_sink);
++
+     pa_shared_data_inc_integer(u->shared, PA_SAILFISHOS_MEDIA_VOLUME_SYNC,
+                                           PA_SAILFISHOS_MEDIA_VOLUME_CHANGE_DONE);
+ 
+@@ -630,6 +637,11 @@ static pa_hook_result_t volume_changing_cb(void *hook_data, void *call_data, voi
+     if (!step_and_call_values(u, e->name, &steps, &call_steps))
+         return PA_HOOK_OK;
+ 
++    if (u->device_volume && !call_steps) {
++        pa_cvolume_set(&e->volume, e->volume.channels, PA_VOLUME_NORM);
++        return PA_HOOK_OK;
++    }
++
+     if (u->emergency_call_active && pa_streq(e->name, CALL_STREAM)) {
+         pa_log_info("Reset call volume to maximum with emergency call.");
+         pa_cvolume_set(&e->volume, e->volume.channels, mv_step_value(steps, steps->n_steps - 1));
+@@ -665,6 +677,9 @@ static pa_hook_result_t volume_changed_cb(void *hook_data, void *call_data, void
+     if (!step_and_call_values(u, e->name, &steps, &call_steps))
+         return PA_HOOK_OK;
+ 
++    if (u->device_volume && !call_steps)
++        return PA_HOOK_OK;
++
+     new_step = mv_search_step(steps->step, steps->n_steps, pa_cvolume_avg(&e->volume));
+ 
+     if (new_step != steps->current_step) {
+@@ -683,6 +698,59 @@ static pa_hook_result_t volume_changed_cb(void *hook_data, void *call_data, void
+     return PA_HOOK_OK;
+ }
+ 
++/* With device_volume the media volume is the volume of the default sink, so
++ * every output keeps its own level and headphones with absolute volume get it
++ * directly. Media streams stay at full volume. */
++static void device_volume_apply(struct mv_userdata *u) {
++    struct mv_volume_steps *steps = &u->current_steps->media;
++    pa_sink *s = u->core->default_sink;
++    pa_cvolume vol;
++
++    if (!s)
++        return;
++
++    pa_cvolume_set(&vol, s->sample_spec.channels, mv_step_value(steps, steps->current_step));
++    pa_sink_set_volume(s, &vol, true, true);
++}
++
++static uint32_t device_volume_nearest_step(struct mv_volume_steps *steps, pa_volume_t vol) {
++    uint32_t i, best = 0;
++    pa_volume_t d, best_d = PA_VOLUME_MAX;
++
++    for (i = 0; i < steps->n_steps; i++) {
++        d = steps->step[i] > vol ? steps->step[i] - vol : vol - steps->step[i];
++        if (d < best_d) {
++            best_d = d;
++            best = i;
++        }
++    }
++
++    return best;
++}
++
++static void device_volume_follow(struct mv_userdata *u, pa_sink *s) {
++    struct mv_volume_steps *steps = &u->current_steps->media;
++    uint32_t step;
++
++    if (!s || s != u->core->default_sink)
++        return;
++
++    step = device_volume_nearest_step(steps, pa_cvolume_max(pa_sink_get_volume(s, false)));
++    if (step == steps->current_step)
++        return;
++
++    pa_log_debug("media step follows sink %s: %u", s->name, step);
++    steps->current_step = step;
++
++    if (!u->call_active)
++        signal_steps(u);
++}
++
++static pa_hook_result_t device_volume_sink_cb(pa_core *c, pa_sink *s, struct mv_userdata *u) {
++    device_volume_follow(u, s);
++    return PA_HOOK_OK;
++}
++
+ static void check_notifier(struct mv_userdata *u) {
+     pa_assert(u);
+ 
+@@ -992,6 +1060,11 @@ int pa__init(pa_module *m) {
+         goto fail;
+     }
+ 
++    if (pa_modargs_get_value_boolean(ma, "device_volume", &u->device_volume) < 0) {
++        pa_log_error("device_volume expects boolean argument");
++        goto fail;
++    }
++
+     notifier_conf = pa_modargs_get_value(ma, "listening_time_notifier_conf", NULL);
+     setup_notifier(u, notifier_conf);
+ 
+@@ -1015,6 +1088,17 @@ int pa__init(pa_module *m) {
+                                            volume_changed_cb,
+                                            u);
+ 
++    if (u->device_volume) {
++        u->default_sink_changed_slot = pa_hook_connect(&u->core->hooks[PA_CORE_HOOK_DEFAULT_SINK_CHANGED],
++                                                       PA_HOOK_NORMAL,
++                                                       (pa_hook_cb_t) device_volume_sink_cb,
++                                                       u);
++        u->sink_volume_changed_slot = pa_hook_connect(&u->core->hooks[PA_CORE_HOOK_SINK_VOLUME_CHANGED],
++                                                      PA_HOOK_NORMAL,
++                                                      (pa_hook_cb_t) device_volume_sink_cb,
++                                                      u);
++    }
++
+     dbus_init(u);
+ 
+     meego_parameter_request_updates("mainvolume", parameters_changed_cb, PA_HOOK_EARLY, true, u);
+@@ -1050,6 +1134,12 @@ void pa__done(pa_module *m) {
+     if (u->sink_proplist_changed_slot)
+         pa_hook_slot_free(u->sink_proplist_changed_slot);
+ 
++    if (u->default_sink_changed_slot)
++        pa_hook_slot_free(u->default_sink_changed_slot);
++
++    if (u->sink_volume_changed_slot)
++        pa_hook_slot_free(u->sink_volume_changed_slot);
++
+     if (u->call_state_hook_slot)
+         pa_hook_slot_free(u->call_state_hook_slot);
+ 
+@@ -1412,10 +1502,14 @@ void mainvolume_set_current_step(DBusConnection *conn, DBusMessage *msg, DBusMes
+     }
+ 
+     if (mv_set_step(u, set_step)) {
+-        stream = active_stream_type(u);
+-        pa_volume_proxy_get_volume(u->volume_proxy, stream, &vol);
+-        pa_cvolume_set(&vol, vol.channels, mv_current_step_value(u));
+-        pa_volume_proxy_set_volume(u->volume_proxy, stream, &vol, false);
++        if (u->device_volume && !u->call_active) {
++            device_volume_apply(u);
++        } else {
++            stream = active_stream_type(u);
++            pa_volume_proxy_get_volume(u->volume_proxy, stream, &vol);
++            pa_cvolume_set(&vol, vol.channels, mv_current_step_value(u));
++            pa_volume_proxy_set_volume(u->volume_proxy, stream, &vol, false);
++        }
+     }
+ 
+ done:
+-- 
+2.53.0
+
