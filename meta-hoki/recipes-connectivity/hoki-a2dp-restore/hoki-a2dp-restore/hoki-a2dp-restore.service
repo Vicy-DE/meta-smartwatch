@@ -1,0 +1,12 @@
+[Unit]
+Description=Bring Bluetooth headphones back to music after a failed start
+After=pulseaudio.service
+ConditionUser=!@system
+
+[Service]
+ExecStart=/usr/libexec/hoki-a2dp-restore
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

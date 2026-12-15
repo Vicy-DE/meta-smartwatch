@@ -1,0 +1,78 @@
+#!/bin/sh
+# Bring Bluetooth headphones back to music when they lost the music (A2DP)
+# profile but stay connected, while nothing records. When starting the music
+# stream fails, for example while other Bluetooth traffic keeps the radio
+# busy, PulseAudio falls back to hands-free, where music is not heard. When
+# the music profile drops later, the card is switched off. Both stay so.
+
+A2DP_SINK=0000110b-0000-1000-8000-00805f9b34fb
+
+# Headphone cards on hands-free, or off without the music profile.
+stranded_cards() {
+	pactl list cards | awk '
+		/^Card #/ { name = ""; a2dp = 0 }
+		/^\tName: bluez_card\./ { name = $2 }
+		/^\t\ta2dp_sink: / && /available: yes\)$/ { a2dp = 1 }
+		/^\tActive Profile: / && name != "" {
+			if ($3 ~ /^(handsfree|headset)_head_unit$/ || ($3 == "off" && !a2dp))
+				print name
+		}'
+}
+
+a2dp_available() {
+	pactl list cards | awk -v card="$1" '
+		/^Card #/ { name = "" }
+		/^\tName: / { name = $2 }
+		name == card && /^\t\ta2dp_sink: / && /available: yes\)$/ { found = 1 }
+		END { exit !found }'
+}
+
+bluez_path() {
+	path=$(pactl list cards | awk -v card="$1" '
+		/^Card #/ { name = "" }
+		/^\tName: / { name = $2 }
+		name == card && /^\t\tbluez\.path = / { gsub(/"/, "", $3); print $3; exit }')
+	echo "${path:-/org/bluez/hci0/dev_${1#bluez_card.}}"
+}
+
+restore() {
+	card=$1
+	# Hands-free is meant while something records, such as a call.
+	[ -n "$(pactl list source-outputs short)" ] && return
+	# Give up for 10 min after 3 tries, if the music profile keeps failing.
+	now=$(date +%s)
+	[ $((now - last)) -gt 600 ] && tries=0
+	[ "$tries" -ge 3 ] && return
+	tries=$((tries + 1))
+	last=$now
+	for wait in 2 5 10; do
+		if ! a2dp_available "$card"; then
+			dbus-send --system --print-reply --dest=org.bluez "$(bluez_path "$card")" \
+				org.bluez.Device1.ConnectProfile string:$A2DP_SINK >/dev/null 2>&1
+			sleep $wait
+		fi
+		if a2dp_available "$card" && pactl set-card-profile "$card" a2dp_sink; then
+			echo "$card: back on the music profile"
+			return
+		fi
+	done
+	echo "$card: the music profile did not come back"
+}
+
+tries=0
+last=0
+{
+	echo start
+	exec pactl subscribe
+} | while read -r event; do
+	case "$event" in
+	start | *" on card #"*)
+		# Let a recording that asked for hands-free, or a full
+		# disconnect, show up first.
+		sleep 5
+		for card in $(stranded_cards); do
+			restore "$card"
+		done
+		;;
+	esac
+done
