@@ -48,6 +48,12 @@ load-module module-bluetooth-policy
 load-module module-bluetooth-discover
 .endif
 
+### Connected headphones become the output, so the volume controls act on them.
+### Not their hands-free profile: music and the watch microphone stay as they are.
+.ifexists module-switch-on-connect.so
+load-module module-switch-on-connect blacklist="(headset|handsfree)_(head_unit|audio_gateway)$"
+.endif
+
 #.ifexists module-bluez5-device.so
 #load-module module-bluez5-device
 #.endif
