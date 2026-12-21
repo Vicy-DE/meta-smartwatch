@@ -1,0 +1,125 @@
+#!/bin/sh
+# The Pronto WLAN in the WCNSS sometimes stops entering its sleep state. The
+# SoC then never reaches vdd-min in suspend, and the idle current rises from
+# about 2 mA to 12 mA. Wi-Fi settings do not change that. Restarting the
+# Bluetooth controller (a separate WCN3990) does: its HAL then tells the WLAN
+# firmware the Bluetooth state again through bt_profile (software PTA).
+#
+# When the chip has not slept for a while, try, in this order, and stop at
+# the first that lets it sleep again:
+#   1. write the current Bluetooth state to bt_profile again;
+#   2. report Bluetooth as off and then as it was (only while unused);
+#   3. power the Bluetooth controller off and on (only while unused).
+# Each attempt and its result go to the journal.
+#
+# The sleeps below only count the time the watch is awake, so this never
+# wakes it up.
+
+STATS=${STATS:-/sys/kernel/debug/rpm_master_stats}
+PROFILE=${PROFILE:-$(ls -d /sys/devices/platform/soc/*.qcom,wcnss-wlan 2>/dev/null | head -n 1)/bt_profile}
+STUCK_AFTER=${STUCK_AFTER:-180}   # seconds without a sleep, suspend included
+RETRY_AFTER=${RETRY_AFTER:-600}   # seconds between two attempts
+POLL=${POLL:-5}                   # seconds awake between two looks
+SETTLE=${SETTLE:-10}              # seconds to wait for the chip after a step
+
+uptime_s() { cut -d. -f1 /proc/uptime; }
+
+# Prints the sleep count of the WCNSS if it is awake now, "asleep" if not,
+# nothing if the file could not be read completely.
+chip_state() {
+    set -- $(awk -F: '
+        /^PRONTO/ { p = 1; next }
+        /^[A-Z]+$/ { p = 0 }
+        p && /xo_last_entered_at/ { e = $2 }
+        p && /xo_last_exited_at/ { x = $2 }
+        p && /xo_count/ { c = $2 }
+        p && e != "" && x != "" && c != "" { print e, x, c; exit }' "$STATS" 2>/dev/null)
+    [ $# -eq 3 ] || return
+    if [ $(($1)) -gt $(($2)) ]; then echo asleep; else echo "$3"; fi
+}
+
+# Whether the chip has slept since it showed count $1, waiting up to SETTLE s.
+sleeps_again() {
+    i=0
+    while [ $i -lt "$SETTLE" ]; do
+        sleep 1
+        s=$(chip_state)
+        [ -n "$s" ] && [ "$s" != "$1" ] && return 0
+        i=$((i + 1))
+    done
+    return 1
+}
+
+bt_unused() {
+    hciconfig hci0 2>/dev/null | grep -q 'UP RUNNING' || return 1
+    hciconfig hci0 | grep -q INQUIRY && return 1
+    [ "$(hcitool con | grep -c -e ACL -e LE -e SCO)" -eq 0 ]
+}
+
+# The current state in the form the Bluetooth HAL writes it.
+profile_now() {
+    awk -F' = ' '{ v[$1] = $2 } END {
+        printf "BT_ENABLED %d BT_ADV %d BLE %d A2DP %d SCO %d\n",
+            v["BT_ENABLED"], v["BT_ADV"], v["BLE"], v["A2DP"], v["SCO"] }' "$PROFILE"
+}
+
+restart_bt() {
+    hciconfig hci0 down
+    sleep 1
+    for i in 1 2 3; do
+        hciconfig hci0 up && return 0
+        sleep 1
+    done
+    echo "Bluetooth did not come back up"
+    return 1
+}
+
+# $1: count the chip is stuck at. Returns once it sleeps again or all failed.
+unstick() {
+    count=$1
+    # Do not suspend halfway through. The lock expires by itself.
+    echo "hoki-bt-sleep-guard $(((3 * SETTLE + 10) * 1000000000))" > /sys/power/wake_lock
+    state=$(profile_now)
+
+    echo "$state" > "$PROFILE" || echo "Writing bt_profile failed"
+    if sleeps_again "$count"; then
+        result="sleeps again after writing bt_profile again ($state)"
+    elif ! bt_unused; then
+        result="still awake after writing bt_profile again; Bluetooth in use, not going further"
+    else
+        echo "BT_ENABLED 0 BT_ADV 0 BLE 0 A2DP 0 SCO 0" > "$PROFILE"
+        sleep 1
+        echo "$state" > "$PROFILE"
+        if sleeps_again "$count"; then
+            result="sleeps again after reporting Bluetooth off and on in bt_profile"
+        elif restart_bt && sleeps_again "$count"; then
+            result="sleeps again after restarting Bluetooth"
+        else
+            result="still awake after restarting Bluetooth"
+        fi
+    fi
+    echo "hoki-bt-sleep-guard" > /sys/power/wake_unlock
+    echo "WCNSS $result"
+}
+
+last=
+since=$(uptime_s)
+retry=0
+while :; do
+    sleep "$POLL"
+    now=$(uptime_s)
+    [ $((now - since)) -lt "$STUCK_AFTER" ] && [ -n "$last" ] && continue
+    state=$(chip_state)
+    [ -n "$state" ] || continue
+    if [ "$state" = asleep ] || [ "$state" != "$last" ]; then
+        last=$state
+        since=$now
+        continue
+    fi
+    # The same count twice, at least STUCK_AFTER seconds apart.
+    [ "$now" -ge "$retry" ] || continue
+    echo "WCNSS has not slept for $((now - since)) s (count $state)"
+    unstick "$state"
+    retry=$(($(uptime_s) + RETRY_AFTER))
+    last=
+done
