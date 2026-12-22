@@ -1,7 +1,7 @@
 #!/bin/sh
 # The Pronto WLAN in the WCNSS sometimes stops entering its sleep state. The
-# SoC then never reaches vdd-min in suspend, and the idle current rises from
-# about 2 mA to 12 mA. Wi-Fi settings do not change that. Restarting the
+# SoC then never reaches vdd-min in suspend, and the battery drains faster
+# while the watch is idle. Wi-Fi settings do not change that. Restarting the
 # Bluetooth controller (a separate WCN3990) does: its HAL then tells the WLAN
 # firmware the Bluetooth state again through bt_profile (software PTA).
 #
