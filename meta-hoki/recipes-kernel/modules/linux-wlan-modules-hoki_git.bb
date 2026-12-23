@@ -20,6 +20,7 @@ SRC_URI = "git://git.codelinaro.org/clo/la/platform/vendor/qcom-opensource/wlan/
            file://0009-csr-Use-PMF-with-capable-APs-when-the-supplicant-mak.patch \
            file://0010-pe-Take-the-PMF-state-of-a-reassociation-from-its-re.patch \
            file://0011-prima-Fix-the-non-debug-build.patch \
+           file://0012-hdd-Connect-to-WPA3-networks.patch \
            "
 SRCREV = "b37e85d656424fc199070eaf6dc54c6fa88efb55"
 PV = "3.0.11.85.9+git"

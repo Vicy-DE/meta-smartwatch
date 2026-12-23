@@ -26,6 +26,7 @@ SRC_URI = "git://github.com/fossil-engineering/kernel-msm-fossil-cw;branch=fossi
            file://0010-ALSA-pcm-Only-remove-an-active-pm_qos-request-in-hw_.patch \
            file://0011-Input-evdev-Keep-the-system-awake-until-queued-event.patch \
            file://0012-Input-evdev-Hold-wakeup-events-for-up-to-five-second.patch \
+           file://0013-nl80211-Accept-WPA-version-3-in-connect-requests.patch \
            "
 
 SRCREV = "c0b4c201f2d5a641defe19958a9b4c16f40d866b"

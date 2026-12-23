@@ -1,0 +1,48 @@
+From 09d9d3b27a97bd2912bb8a712375a731c6df46f7 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Wed, 23 Dec 2026 19:42:00 +0100
+Subject: [PATCH] nl80211: Accept WPA version 3 in connect requests
+
+wpa_supplicant asks for NL80211_WPA_VERSION_3 when it uses SAE, the key
+exchange of WPA3-Personal. This kernel has the interface for SAE
+(NL80211_CMD_EXTERNAL_AUTH), but it does not know this version and
+rejects the request with -EINVAL, so the watch cannot join a network
+which only offers WPA3.
+
+Add the flag, as Linux 5.1 did, and leave the rest to the driver.
+
+Upstream-Status: Backport [Linux 5.1, only the version flag]
+---
+ include/uapi/linux/nl80211.h | 1 +
+ net/wireless/nl80211.c       | 3 ++-
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/include/uapi/linux/nl80211.h b/include/uapi/linux/nl80211.h
+index fe474c1..1f6c2f7 100644
+--- a/include/uapi/linux/nl80211.h
++++ b/include/uapi/linux/nl80211.h
+@@ -4273,6 +4273,7 @@ enum nl80211_mfp {
+ enum nl80211_wpa_versions {
+ 	NL80211_WPA_VERSION_1 = 1 << 0,
+ 	NL80211_WPA_VERSION_2 = 1 << 1,
++	NL80211_WPA_VERSION_3 = 1 << 2,
+ };
+ 
+ /**
+diff --git a/net/wireless/nl80211.c b/net/wireless/nl80211.c
+index 0a2f5ee..a3cd8ae 100644
+--- a/net/wireless/nl80211.c
++++ b/net/wireless/nl80211.c
+@@ -8241,7 +8241,8 @@ static int nl80211_dump_survey(struct sk_buff *skb, struct netlink_callback *cb)
+ static bool nl80211_valid_wpa_versions(u32 wpa_versions)
+ {
+ 	return !(wpa_versions & ~(NL80211_WPA_VERSION_1 |
+-				  NL80211_WPA_VERSION_2));
++				  NL80211_WPA_VERSION_2 |
++				  NL80211_WPA_VERSION_3));
+ }
+ 
+ static int nl80211_authenticate(struct sk_buff *skb, struct genl_info *info)
+-- 
+2.53.0
+

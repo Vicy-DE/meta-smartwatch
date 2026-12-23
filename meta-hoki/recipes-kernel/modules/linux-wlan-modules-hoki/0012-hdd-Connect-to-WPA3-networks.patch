@@ -1,0 +1,66 @@
+From 41e451de76b6faaa2fd3f2dab4e1e08661fd1574 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Wed, 23 Dec 2026 19:42:11 +0100
+Subject: [PATCH] hdd: Connect to WPA3 networks
+
+wpa_supplicant sets NL80211_WPA_VERSION_3 when it uses SAE. The driver
+only compared with version 1 and 2 and treated the network as open.
+
+Treat version 3 like version 2: WPA3-Personal is WPA2 with SAE as the
+key management, which the driver takes from the AKM suite. Offer SAE by
+default again, the kernel accepts the version now.
+
+Upstream-Status: Inappropriate [CodeLinaro no longer updates prima]
+---
+ CORE/HDD/inc/wlan_hdd_cfg.h      | 12 +++---------
+ CORE/HDD/src/wlan_hdd_cfg80211.c |  4 +++-
+ 2 files changed, 6 insertions(+), 10 deletions(-)
+
+diff --git a/CORE/HDD/inc/wlan_hdd_cfg.h b/CORE/HDD/inc/wlan_hdd_cfg.h
+index 01637bc..94963eb 100644
+--- a/CORE/HDD/inc/wlan_hdd_cfg.h
++++ b/CORE/HDD/inc/wlan_hdd_cfg.h
+@@ -3281,7 +3281,7 @@ This feature requires the dependent cfg.ini "gRoamPrefer5GHz" set to 1 */
+  * sae_enabled - Enable/Disable SAE support in driver
+  * @Min: 0
+  * @Max: 1
+- * @Default: 0
++ * @Default: 1
+  *
+  * This ini is used to enable/disable SAE support in driver
+  * Driver will update config to supplicant based on this config.
+@@ -3295,14 +3295,8 @@ This feature requires the dependent cfg.ini "gRoamPrefer5GHz" set to 1 */
+  */
+ 
+ #define CFG_IS_SAE_ENABLED_NAME    "sae_enabled"
+-/*
+- * Off by default: SAE needs NL80211_WPA_VERSION_3 in the connect request
+- * with current wpa_supplicant, and kernels that predate it (such as 4.14)
+- * reject that with -EINVAL before the driver is called. With SAE advertised,
+- * wpa_supplicant picks it for WPA2/WPA3 transition networks and never gets
+- * connected; without it, it uses WPA2-PSK there.
+- */
+-#define CFG_IS_SAE_ENABLED_DEFAULT (0)
++/* Needs a kernel which accepts NL80211_WPA_VERSION_3 in connect requests */
++#define CFG_IS_SAE_ENABLED_DEFAULT (1)
+ #define CFG_IS_SAE_ENABLED_MIN     (0)
+ #define CFG_IS_SAE_ENABLED_MAX     (1)
+ 
+diff --git a/CORE/HDD/src/wlan_hdd_cfg80211.c b/CORE/HDD/src/wlan_hdd_cfg80211.c
+index d722704..6732bf3 100755
+--- a/CORE/HDD/src/wlan_hdd_cfg80211.c
++++ b/CORE/HDD/src/wlan_hdd_cfg80211.c
+@@ -17405,7 +17405,9 @@ int wlan_hdd_cfg80211_set_privacy(hdd_adapter_t *pAdapter,
+         {
+             pWextState->wpaVersion = IW_AUTH_WPA_VERSION_WPA;
+         }
+-        else if (NL80211_WPA_VERSION_2 == req->crypto.wpa_versions)
++        /* WPA3 (version 3) is WPA2 with SAE as the key management */
++        else if (req->crypto.wpa_versions &
++                 (NL80211_WPA_VERSION_2 | NL80211_WPA_VERSION_3))
+         {
+             pWextState->wpaVersion = IW_AUTH_WPA_VERSION_WPA2;
+         }
+-- 
+2.53.0
+
